@@ -34,7 +34,7 @@ stages:
     outs:
     - path: metrics/baseline.json
       hash: md5
-      md5: 8957ed77320364b0a375a7b0894fe15a
+      md5: 198983e5aaa0efa1604165a1b271f821
       size: 110
   train:
     cmd: python -m src.train
@@ -72,10 +72,10 @@ stages:
     outs:
     - path: metrics/fasttext.json
       hash: md5
-      md5: 10557bff44c1c20b5e757738a618b489
+      md5: 9712975359d55824e3e4fcaf509d41b8
       size: 237
     - path: models
       hash: md5
-      md5: 6bf106e706b10c099bcf837bcb721f01.dir
+      md5: 9bad48f61fb9b6b140fb224e118ab86e.dir
       size: 81858027
       nfiles: 4
