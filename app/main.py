@@ -1,7 +1,7 @@
+
 import os
 import json
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -67,15 +67,11 @@ def create_ticket(ticket: TicketCreate):
         raise HTTPException(status_code=400, detail="Invalid priority")
 
     predictor = app.state.predictor
-
     prediction = predictor.predict(
         ticket.subject + " " + ticket.description
     )
 
-    needs_review = (
-        prediction["confidence"] < CONFIDENCE_THRESHOLD
-    )
-
+    needs_review = prediction["confidence"] < CONFIDENCE_THRESHOLD
     assigned_queue = (
         "Manual Review"
         if needs_review
@@ -91,7 +87,8 @@ def create_ticket(ticket: TicketCreate):
                 confidence, top_predictions, assigned_queue,
                 needs_review, model_version, inference_latency_ms
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
             """,
             (
                 ticket.subject,
@@ -109,23 +106,23 @@ def create_ticket(ticket: TicketCreate):
             ),
         )
 
-        ticket_id = cursor.lastrowid
+        ticket_id = cursor.fetchone()["id"]
         ticket_number = f"TKT-{ticket_id:06d}"
 
         connection.execute(
-            "UPDATE tickets SET ticket_number = ? WHERE id = ?",
+            "UPDATE tickets SET ticket_number = %s WHERE id = %s",
             (ticket_number, ticket_id),
         )
 
         row = connection.execute(
-            "SELECT * FROM tickets WHERE id = ?",
+            "SELECT * FROM tickets WHERE id = %s",
             (ticket_id,),
         ).fetchone()
 
-    return dict(row) | {
-        "top_predictions": prediction["top_predictions"],
-        "needs_review": needs_review,
-    }
+    result = dict(row)
+    result["top_predictions"] = prediction["top_predictions"]
+    result["needs_review"] = needs_review
+    return result
 
 
 @app.get("/api/tickets")
@@ -138,14 +135,14 @@ def list_tickets(
     params = []
 
     if status:
-        query += " AND status = ?"
+        query += " AND status = %s"
         params.append(status)
 
     if queue:
-        query += " AND assigned_queue = ?"
+        query += " AND assigned_queue = %s"
         params.append(queue)
 
-    query += " ORDER BY id DESC LIMIT ?"
+    query += " ORDER BY id DESC LIMIT %s"
     params.append(limit)
 
     with get_connection() as connection:
@@ -168,7 +165,7 @@ def list_tickets(
 def get_ticket(ticket_id: int):
     with get_connection() as connection:
         row = connection.execute(
-            "SELECT * FROM tickets WHERE id = ?",
+            "SELECT * FROM tickets WHERE id = %s",
             (ticket_id,),
         ).fetchone()
 
@@ -193,11 +190,9 @@ class TicketUpdate(BaseModel):
 
 @app.patch("/api/tickets/{ticket_id}")
 def update_ticket(ticket_id: int, update: TicketUpdate):
-
     allowed_statuses = [
         "Open", "In Progress", "Pending", "Resolved", "Closed"
     ]
-
     allowed_priorities = ["Low", "Medium", "High", "Urgent"]
 
     changes = update.model_dump(exclude_unset=True)
@@ -212,9 +207,8 @@ def update_ticket(ticket_id: int, update: TicketUpdate):
         raise HTTPException(status_code=400, detail="Invalid priority")
 
     with get_connection() as connection:
-
         existing = connection.execute(
-            "SELECT * FROM tickets WHERE id = ?",
+            "SELECT * FROM tickets WHERE id = %s",
             (ticket_id,),
         ).fetchone()
 
@@ -225,7 +219,7 @@ def update_ticket(ticket_id: int, update: TicketUpdate):
         values = []
 
         for field, value in changes.items():
-            fields.append(f"{field} = ?")
+            fields.append(f"{field} = %s")
             values.append(value)
 
         fields.append("updated_at = CURRENT_TIMESTAMP")
@@ -235,19 +229,18 @@ def update_ticket(ticket_id: int, update: TicketUpdate):
 
         if changes.get("status") in ["Resolved", "Closed"]:
             fields.append("resolved_at = CURRENT_TIMESTAMP")
-
         elif changes.get("status"):
             fields.append("resolved_at = NULL")
 
         values.append(ticket_id)
 
         connection.execute(
-            f"UPDATE tickets SET {', '.join(fields)} WHERE id = ?",
+            f"UPDATE tickets SET {', '.join(fields)} WHERE id = %s",
             values,
         )
 
         updated = connection.execute(
-            "SELECT * FROM tickets WHERE id = ?",
+            "SELECT * FROM tickets WHERE id = %s",
             (ticket_id,),
         ).fetchone()
 
@@ -262,24 +255,22 @@ def update_ticket(ticket_id: int, update: TicketUpdate):
 
 @app.get("/api/reports/summary")
 def report_summary():
-
     with get_connection() as connection:
-
         totals = connection.execute("""
             SELECT
                 COUNT(*) AS total_tickets,
-                SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) AS open_tickets,
-                SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END) AS in_progress,
-                SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END) AS pending,
-                SUM(CASE WHEN status = 'Resolved' THEN 1 ELSE 0 END) AS resolved,
-                SUM(CASE WHEN status = 'Closed' THEN 1 ELSE 0 END) AS closed,
-                SUM(CASE WHEN needs_review = 1 THEN 1 ELSE 0 END) AS needs_review
+                COALESCE(SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END), 0) AS open_tickets,
+                COALESCE(SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END), 0) AS in_progress,
+                COALESCE(SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+                COALESCE(SUM(CASE WHEN status = 'Resolved' THEN 1 ELSE 0 END), 0) AS resolved,
+                COALESCE(SUM(CASE WHEN status = 'Closed' THEN 1 ELSE 0 END), 0) AS closed,
+                COALESCE(SUM(CASE WHEN needs_review = 1 THEN 1 ELSE 0 END), 0) AS needs_review
             FROM tickets
         """).fetchone()
 
         resolution = connection.execute("""
             SELECT AVG(
-                (julianday(resolved_at) - julianday(created_at)) * 24
+                EXTRACT(EPOCH FROM (resolved_at - created_at)) / 3600
             ) AS average_resolution_hours
             FROM tickets
             WHERE resolved_at IS NOT NULL
@@ -290,7 +281,7 @@ def report_summary():
                 DATE(created_at) AS date,
                 COUNT(*) AS ticket_count
             FROM tickets
-            WHERE created_at >= DATE('now', '-6 days')
+            WHERE created_at >= CURRENT_DATE - INTERVAL '6 days'
             GROUP BY DATE(created_at)
             ORDER BY date
         """).fetchall()
@@ -298,7 +289,7 @@ def report_summary():
     return {
         "summary": dict(totals),
         "average_resolution_hours": (
-            round(resolution["average_resolution_hours"], 2)
+            round(float(resolution["average_resolution_hours"]), 2)
             if resolution["average_resolution_hours"] is not None
             else None
         ),
@@ -308,9 +299,7 @@ def report_summary():
 
 @app.get("/api/reports/queues")
 def report_queues():
-
     with get_connection() as connection:
-
         rows = connection.execute("""
             SELECT
                 COALESCE(assigned_queue, 'Unassigned') AS queue,
@@ -331,7 +320,7 @@ def report_queues():
 
         if item["average_ai_confidence"] is not None:
             item["average_ai_confidence"] = round(
-                item["average_ai_confidence"], 4
+                float(item["average_ai_confidence"]), 4
             )
 
         results.append(item)
