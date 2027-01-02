@@ -10,7 +10,6 @@ from evidently.presets import DataDriftPreset
 
 API_URL = "https://ticketrouter-backend-2uiq.onrender.com/api/tickets"
 
-
 REFERENCE_PATH = "reference_monitoring.csv"
 REPORT_DIR = "reports"
 
@@ -60,8 +59,6 @@ def fetch_production_tickets():
 def run_monitoring():
     os.makedirs(REPORT_DIR, exist_ok=True)
 
-    # Load the privacy-safe baseline artifact.
-    # This file is committed to GitHub and requires no DVC access.
     reference = pd.read_csv(REFERENCE_PATH)
 
     required_columns = {"text_length", "word_count", "queue"}
@@ -76,26 +73,25 @@ def run_monitoring():
     reference["queue"] = reference["queue"].astype(str)
 
     production_raw = fetch_production_tickets()
-
     current = build_monitoring_features(production_raw)
 
     definition = DataDefinition(
-    numerical_columns=["text_length", "word_count"],
-    categorical_columns=["queue"]
-)
+        numerical_columns=["text_length", "word_count"],
+        categorical_columns=["queue"]
+    )
 
-reference_dataset = Dataset.from_pandas(
-    reference,
-    data_definition=definition
-)
+    reference_dataset = Dataset.from_pandas(
+        reference,
+        data_definition=definition
+    )
 
-current_dataset = Dataset.from_pandas(
-    current,
-    data_definition=definition
-)
+    current_dataset = Dataset.from_pandas(
+        current,
+        data_definition=definition
+    )
 
-report = Report([DataDriftPreset()])
-snapshot = report.run(current_dataset, reference_dataset)
+    report = Report([DataDriftPreset()])
+    snapshot = report.run(current_dataset, reference_dataset)
 
     report_data = snapshot.dict()
 
