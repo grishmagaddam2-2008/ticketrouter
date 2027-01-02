@@ -5,7 +5,7 @@ import requests
 import pandas as pd
 
 from datetime import datetime, timezone
-from evidently import Report
+from evidently import Report, Dataset, DataDefinition
 from evidently.presets import DataDriftPreset
 
 API_URL = "https://ticketrouter-backend-2uiq.onrender.com/api/tickets"
@@ -79,12 +79,23 @@ def run_monitoring():
 
     current = build_monitoring_features(production_raw)
 
-    report = Report([DataDriftPreset()])
+    definition = DataDefinition(
+    numerical_columns=["text_length", "word_count"],
+    categorical_columns=["queue"]
+)
 
-    snapshot = report.run(
-        current_data=current,
-        reference_data=reference
-    )
+reference_dataset = Dataset.from_pandas(
+    reference,
+    data_definition=definition
+)
+
+current_dataset = Dataset.from_pandas(
+    current,
+    data_definition=definition
+)
+
+report = Report([DataDriftPreset()])
+snapshot = report.run(current_dataset, reference_dataset)
 
     report_data = snapshot.dict()
 
