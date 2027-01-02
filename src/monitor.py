@@ -11,7 +11,7 @@ from evidently.presets import DataDriftPreset
 
 API_URL = os.getenv(
     "TICKETROUTER_API_URL",
-    ""https://ticketrouter-backend-2uiq.onrender.com/api/tickets""
+API_URL = "https://ticketrouter-backend-2uiq.onrender.com/api/tickets"
 )
 
 REFERENCE_PATH = "reference_monitoring.csv"
